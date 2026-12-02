@@ -54,7 +54,7 @@ async function boot(user) {
   channel = sb.channel('live')
     .on('postgres_changes', {event:'*', schema:'public', table:'events'}, async p => {
       await loadEvents();
-      if (p.eventType === 'INSERT' && p.new.created_by !== me.id && (p.new.type === 'trening' || isCoach())) notify('Nowe: ' + p.new.title, dt(p.new.start_at));
+      if (p.eventType === 'INSERT' && p.new.created_by !== me.id && (p.new.type === 'trening' || isCoach())) notify('Nowe: ' + p.new.title, when(p.new));
       refresh();
     })
     .on('postgres_changes', {event:'*', schema:'public', table:'rsvps'}, async () => { await loadRsvps(); refresh(); })
@@ -67,7 +67,7 @@ async function boot(user) {
     .on('postgres_changes', {event:'*', schema:'public', table:'event_players'}, async p => {
       await Promise.all([loadPlayers(), loadEvents(), loadRsvps()]);
       if (p.eventType === 'INSERT' && p.new.user_id === me.id && p.new.state === 'in') {
-        const e = events.find(x => x.id === p.new.event_id); if (e) notify('Dotyczy Cię: ' + e.title, dt(e.start_at));
+        const e = events.find(x => x.id === p.new.event_id); if (e) notify('Dotyczy Cię: ' + e.title, when(e));
       }
       refresh();
     })
@@ -117,20 +117,42 @@ function refresh() {
 }
 
 /* ---------- wydarzenia ---------- */
-const badge = e => me.role !== 'zawodnik' ? '' : inc(e, me.id) ? '<span class="tag dot">Dotyczy</span>' : '<span class="tag no">Nie dotyczy</span>';
 const endOfDay = iso => { const d = new Date(iso); d.setHours(23, 59, 59, 999); return d; };
+const hm = iso => new Date(iso).toLocaleTimeString('pl-PL', {hour: '2-digit', minute: '2-digit'});
+const wd = iso => new Date(iso).toLocaleDateString('pl-PL', {weekday: 'long', day: 'numeric', month: 'long'});
+const shortD = iso => new Date(iso).toLocaleDateString('pl-PL', {day: 'numeric', month: 'short'});
+const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+const multi = e => dkey(new Date(e.start_at)) !== dkey(new Date(e.end_at));
+const timed = e => e.has_time !== false;
+const when = e => (multi(e) ? `${shortD(e.start_at)} – ${shortD(e.end_at)}` : wd(e.start_at)) + (timed(e) ? `, godz. ${hm(e.start_at)}` : '');
+const tm = e => multi(e) ? `${shortD(e.start_at)} – ${shortD(e.end_at)}` + (timed(e) ? ` · ${hm(e.start_at)}` : '') : timed(e) ? hm(e.start_at) : 'Cały dzień';
+const badge = e => me.role !== 'zawodnik' ? '' : inc(e, me.id) ? '<span class="tag dot">Dotyczy</span>' : '<span class="tag no">Nie dotyczy</span>';
 const rs = e => rsvps.filter(r => r.event_id === e.id);
+const noteHtml = e => e.descr ? `<div class="note"><span>Notatka</span>${esc(e.descr)}</div>` : '';
+const dayHead = k => {
+  const t = new Date(); t.setDate(t.getDate() + 1);
+  const pre = k === dkey(new Date()) ? 'Dziś · ' : k === dkey(t) ? 'Jutro · ' : '';
+  return pre + cap(wd(k + 'T12:00:00'));
+};
 function card(e) {
-  const mine = rs(e).find(r => r.user_id === me.id)?.status, yes = rs(e).filter(r => r.status === 'yes').length;
-  return `<button class="ev ${e.type}${me.role === 'zawodnik' && !inc(e, me.id) ? ' na' : ''}" data-id="${e.id}"><div><b>${esc(e.title)}</b><span class="tag">${TYPES[e.type]}</span>${badge(e)}
-    <div class="m">${dt(e.start_at)}${e.type !== 'trening' ? ' – ' + dt(e.end_at) : ''}${e.place ? ' · ' + esc(e.place) : ''}${e.extra ? ' · ' + esc(e.extra) : ''}</div>
-    <div class="ok">Zgłoszeni: ${yes}${mine ? ' · Ty: ' + (mine === 'yes' ? 'będę' : 'nie będzie mnie') : ''}</div></div></button>`;
+  const mine = rs(e).find(r => r.user_id === me.id)?.status, na = me.role === 'zawodnik' && !inc(e, me.id);
+  return `<button class="ev ${e.type}${na ? ' na' : ''}" data-id="${e.id}"><div class="evb">
+    <div class="evh"><b>${esc(e.title)}</b><span class="tag">${TYPES[e.type]}</span>${badge(e)}</div>
+    <div class="evt">${tm(e)}</div>
+    ${e.place || e.extra ? `<div class="evp">${e.place ? '📍 ' + esc(e.place) : ''}${e.place && e.extra ? ' · ' : ''}${esc(e.extra)}</div>` : ''}
+    ${noteHtml(e)}${mine ? `<div class="ok">Ty: ${mine === 'yes' ? 'będę' : 'nie będzie mnie'}</div>` : ''}</div></button>`;
 }
 function eventsHtml() {
-  const now = new Date().toISOString(), l = events.filter(e => filter === 'all' || e.type === filter);
-  const up = l.filter(e => endOfDay(e.end_at) >= new Date());
-  return `<h1>Wydarzenia</h1><div class="chips">${[['all','Wszystko'], ...Object.entries(PLUR)].map(([k,n]) => `<button class="chip ${filter === k ? 'on' : ''}" data-f="${k}">${n}</button>`).join('')}</div>
-    ${up.map(card).join('') || '<div class="empty">Brak nadchodzących wydarzeń.</div>'}`;
+  const l = events.filter(e => filter === 'all' || e.type === filter), now = new Date(), tk = dkey(now);
+  const dk = e => { const k = dkey(new Date(e.start_at)); return k < tk ? tk : k; };
+  const up = l.filter(e => endOfDay(e.end_at) >= now).sort((x, y) => dk(x).localeCompare(dk(y)) || x.start_at.localeCompare(y.start_at));
+  let h = `<h1>Wydarzenia</h1><div class="chips">${[['all', 'Wszystko'], ...Object.entries(PLUR)].map(([k, n]) => `<button class="chip ${filter === k ? 'on' : ''}" data-f="${k}">${n}</button>`).join('')}</div>`, last = '';
+  up.forEach(e => {
+    const k = dk(e);
+    if (k !== last) { last = k; h += `<div class="dh">${dayHead(k)}</div>`; }
+    h += card(e);
+  });
+  return h + (up.length ? '' : '<div class="empty">Brak nadchodzących wydarzeń.</div>');
 }
 function bindEvents(v) {
   v.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filter = b.dataset.f; show(); });
@@ -141,24 +163,27 @@ function dlg(html) {
   d.querySelector('.x').onclick = () => d.close();
   d.onclose = () => d.remove(); d.onclick = e => { if (e.target === d) d.close(); }; return d;
 }
+const roster = e => `<h2>Kogo dotyczy</h2><div class="list">${Object.values(profiles).filter(p => p.role === 'zawodnik').map(p => `<label class="chk"><input type="checkbox" data-pl="${p.id}" ${inc(e, p.id) ? 'checked' : ''} ${isCoach() ? '' : 'disabled'}> ${esc(p.name)}</label>`).join('') || '<div class="m">Brak zawodników</div>'}</div>`;
 function eventDetail(id) {
   const e = events.find(x => x.id === id); if (!e) return;
-  const st = u => rs(e).find(r => r.user_id === u)?.status, who = s => Object.values(profiles).filter(p => st(p.id) === s).map(p => `<div>${esc(p.name)}</div>`).join('') || '<div class="m">nikt</div>';
-  const none = Object.values(profiles).filter(p => !st(p.id) && p.role === 'zawodnik' && inc(e, p.id)).map(p => `<div>${esc(p.name)}</div>`).join('') || '<div class="m">nikt</div>';
+  const st = u => rs(e).find(r => r.user_id === u)?.status;
   const d = dlg(`<div class="${e.type}"><h1 style="padding:0">${esc(e.title)}</h1><span class="tag" style="margin:0">${TYPES[e.type]}</span>${badge(e)}</div>
-    <p style="margin-top:10px">${dt(e.start_at)} – ${dt(e.end_at)}</p>${e.created_by ? `<p class="m">Dodał: ${esc(name(e.created_by))}</p>` : ''}${e.place ? `<p>📍 ${esc(e.place)}</p>` : ''}${e.extra ? `<p>${esc(e.extra)}</p>` : ''}${e.descr ? `<p class="m" style="margin-top:8px">${esc(e.descr)}</p>` : ''}
-    ${me.role === 'rodzic' ? '' : me.role === 'zawodnik' && !inc(e, me.id) ? '<div class="hint">To wydarzenie Cię nie dotyczy.</div>' : `<div class="acts">${['yes','no'].map(s => `<button class="btn g ${s} ${st(me.id) === s ? 'on' : ''}" data-s="${s}">${s === 'yes' ? 'Będę' : 'Nie będzie mnie'}</button>`).join('')}</div>`}
-    <h2>Będą</h2><div class="list">${who('yes')}</div><h2>Nie będzie</h2><div class="list">${who('no')}</div>${isCoach() || me.role === 'rodzic' ? `<h2>Bez odpowiedzi</h2><div class="list">${none}</div>${roster(e)}` : ''}
+    <p class="big">${cap(when(e))}</p>
+    ${e.place ? `<p class="big2">📍 ${esc(e.place)}</p>` : ''}${e.extra ? `<p class="big2">${esc(e.extra)}</p>` : ''}
+    ${noteHtml(e)}
+    ${e.created_by ? `<p class="m" style="margin-top:10px">Dodał: ${esc(name(e.created_by))}</p>` : ''}
+    ${me.role === 'rodzic' ? '' : me.role === 'zawodnik' && !inc(e, me.id) ? '<div class="hint">To wydarzenie Cię nie dotyczy.</div>' : `<div class="acts">${['yes', 'no'].map(s => `<button class="btn g ${s} ${st(me.id) === s ? 'on' : ''}" data-s="${s}">${s === 'yes' ? 'Będę' : 'Nie będzie mnie'}</button>`).join('')}</div>`}
+    ${isCoach() || me.role === 'rodzic' ? roster(e) : ''}
     ${isCoach() ? '<div class="acts"><button class="btn g" id="ed">Edytuj</button><button class="btn d" id="rm">Usuń</button></div>' : ''}`);
   d.querySelectorAll('[data-s]').forEach(b => b.onclick = async () => {
     const s = b.dataset.s;
-    const r = st(me.id) === s ? await sb.from('rsvps').delete().match({event_id:id, user_id:me.id})
-                              : await sb.from('rsvps').upsert({event_id:id, user_id:me.id, status:s});
+    const r = st(me.id) === s ? await sb.from('rsvps').delete().match({event_id: id, user_id: me.id})
+                              : await sb.from('rsvps').upsert({event_id: id, user_id: me.id, status: s});
     if (r.error) return alert(r.error.message);
     await loadRsvps(); d.close(); show(); eventDetail(id);
   });
   d.querySelectorAll('[data-pl]').forEach(c => c.onchange = async () => {
-    const row = {event_id:id, user_id:c.dataset.pl}, mark = e.type === 'trening' ? !c.checked : c.checked;
+    const row = {event_id: id, user_id: c.dataset.pl}, mark = e.type === 'trening' ? !c.checked : c.checked;
     const r = mark ? await sb.from('event_players').upsert({...row, state: e.type === 'trening' ? 'out' : 'in'}) : await sb.from('event_players').delete().match(row);
     if (r.error) { c.checked = !c.checked; return alert(r.error.message); }
     await loadPlayers();
@@ -168,37 +193,47 @@ function eventDetail(id) {
     d.querySelector('#rm').onclick = async () => { if (!confirm('Usunąć to wydarzenie?')) return; const r = await sb.from('events').delete().eq('id', id); if (r.error) return alert(r.error.message); d.close(); await loadEvents(); show(); };
   }
 }
-const roster = e => `<h2>Kogo dotyczy</h2>
-  
-  <div class="list">${Object.values(profiles).filter(p => p.role === 'zawodnik').map(p => `<label class="chk"><input type="checkbox" data-pl="${p.id}" ${inc(e, p.id) ? 'checked' : ''} ${isCoach() ? '' : 'disabled'}> ${esc(p.name)}</label>`).join('') || '<div class="m">Brak zawodników</div>'}</div>`;
 function eventForm(e) {
-  const v = e || {type:'trening', title:'', start_at:new Date(Date.now() + 864e5).toISOString(), end_at:new Date(Date.now() + 864e5 + 36e5).toISOString(), place:'', extra:'', descr:''};
+  const v = e || {type: 'trening', title: '', place: '', extra: '', descr: ''}, kd = iso => dkey(new Date(iso));
+  const d0 = e ? kd(e.start_at) : dkey(new Date()), d1 = e ? kd(e.end_at) : d0;
+  const ht = e ? timed(e) : true, t0 = e && ht ? new Date(e.start_at).toTimeString().slice(0, 5) : '17:00';
   const d = dlg(`<h1 style="padding:0">${e ? 'Edytuj wydarzenie' : 'Nowe wydarzenie'}</h1><form id="ef">
-    <label>Rodzaj</label><select name="type">${Object.entries(TYPES).map(([k,n]) => `<option value="${k}" ${v.type === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
-    <label>Nazwa</label><input name="title" required value="${esc(v.title)}">
-    <div class="row"><div><label>Początek</label><input type="datetime-local" name="start_at" required value="${toInput(v.start_at)}"></div>
-    <div><label>Koniec</label><input type="datetime-local" name="end_at" required value="${toInput(v.end_at)}"></div></div>
+    <label>Rodzaj</label><select name="type">${Object.entries(TYPES).map(([k2, n]) => `<option value="${k2}" ${v.type === k2 ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <label>Nazwa</label><input name="title" required value="${esc(v.title)}" placeholder="np. Rolka">
+    <div class="row"><div><label id="l0">Data</label><input type="date" name="d0" required value="${d0}"></div><div id="w1"><label>Data końca</label><input type="date" name="d1" value="${d1}"></div></div>
+    <label class="chk"><input type="checkbox" name="has_time" ${ht ? 'checked' : ''}> Dodaj godzinę</label>
+    <input type="time" name="t0" value="${t0}">
     <label>Miejsce</label><input name="place" value="${esc(v.place)}">
     <label id="xl">Kategoria / dystans</label><input name="extra" value="${esc(v.extra)}" placeholder="np. Elita 40 km">
-    <label>Opis</label><textarea name="descr" rows="3">${esc(v.descr)}</textarea>
+    <label>Notatka (widzą ją wszyscy)</label><textarea name="descr" rows="6" placeholder="np.&#10;10 min rozgrzewka&#10;4 min 100% FTP&#10;20 min rozjazd">${esc(v.descr)}</textarea>
     <label>Uczestnicy</label><div class="hint" style="margin:0 0 6px">Zaznaczeni zobaczą „Dotyczy”, pozostali „Nie dotyczy”. Trening: domyślnie wszyscy. Zgrupowanie i wyścig: domyślnie nikt.</div>
     <div class="row"><button type="button" class="btn g s" id="all">Zaznacz wszystkich</button><button type="button" class="btn g s" id="none">Odznacz wszystkich</button></div>
     <div class="list">${Object.values(profiles).filter(p => p.role === 'zawodnik').map(p => `<label class="chk"><input type="checkbox" data-fp="${p.id}" ${(e ? inc(e, p.id) : v.type === 'trening') ? 'checked' : ''}> ${esc(p.name)}</label>`).join('') || '<div class="m">Brak zawodników</div>'}</div>
     <div class="acts"><button type="button" class="btn g" id="cx">Anuluj</button><button class="btn">Zapisz</button></div></form>`);
-  const f = d.querySelector('#ef'), sync = () => { const w = f.type.value === 'wyscig'; d.querySelector('#xl').hidden = f.extra.hidden = !w; };
+  const f = d.querySelector('#ef'), sync = () => {
+    const t = f.type.value;
+    d.querySelector('#w1').hidden = t === 'trening';
+    d.querySelector('#l0').textContent = t === 'trening' ? 'Data' : 'Od';
+    d.querySelector('#xl').hidden = f.extra.hidden = t !== 'wyscig';
+    f.t0.hidden = !f.has_time.checked;
+  };
   const boxes = () => [...d.querySelectorAll('[data-fp]')], setAll = on => boxes().forEach(b => b.checked = on);
-  f.type.onchange = () => { sync(); if (!e) setAll(f.type.value === 'trening'); }; sync();
-  d.querySelector('#all').onclick = () => setAll(true); d.querySelector('#none').onclick = () => setAll(false); d.querySelector('#cx').onclick = () => d.close();
+  f.type.onchange = () => { sync(); if (!e) setAll(f.type.value === 'trening'); };
+  f.has_time.onchange = sync; sync();
+  d.querySelector('#all').onclick = () => setAll(true); d.querySelector('#none').onclick = () => setAll(false);
+  d.querySelector('#cx').onclick = () => d.close();
   f.onsubmit = async ev => {
     ev.preventDefault();
-    const o = Object.fromEntries(new FormData(f));
-    o.start_at = new Date(o.start_at).toISOString(); o.end_at = new Date(o.end_at).toISOString();
-    if (o.end_at < o.start_at) return alert('Koniec nie może być przed początkiem.');
-    if (o.type !== 'wyscig') o.extra = '';
+    const fd = Object.fromEntries(new FormData(f)), tr = fd.type === 'trening', has = f.has_time.checked;
+    const k0 = fd.d0, k1 = tr || !fd.d1 ? k0 : fd.d1;
+    if (k1 < k0) return alert('Data końca nie może być przed początkiem.');
+    const start = new Date(`${k0}T${has ? fd.t0 || '00:00' : '00:00'}`);
+    const o = {type: fd.type, title: fd.title.trim(), place: fd.place.trim(), extra: fd.type === 'wyscig' ? fd.extra.trim() : '', descr: fd.descr.trim(), has_time: has,
+      start_at: start.toISOString(), end_at: (k1 !== k0 ? new Date(`${k1}T23:59`) : start).toISOString()};
     const r = e ? await sb.from('events').update(o).eq('id', e.id) : await sb.from('events').insert(o).select().single();
     if (r.error) return alert(r.error.message);
-    const id = e ? e.id : r.data.id, tr = o.type === 'trening';
-    const rows = boxes().filter(b => b.checked === !tr).map(b => ({event_id:id, user_id:b.dataset.fp, state: tr ? 'out' : 'in'}));
+    const id = e ? e.id : r.data.id;
+    const rows = boxes().filter(b => b.checked === !tr).map(b => ({event_id: id, user_id: b.dataset.fp, state: tr ? 'out' : 'in'}));
     const w = await sb.from('event_players').delete().eq('event_id', id);
     const w2 = rows.length ? await sb.from('event_players').insert(rows) : {};
     if (w.error || w2.error) return alert((w.error || w2.error).message);
