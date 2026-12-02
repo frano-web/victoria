@@ -205,7 +205,7 @@ function eventForm(e) {
     <input type="time" name="t0" value="${t0}">
     <label>Miejsce</label><input name="place" value="${esc(v.place)}">
     <label id="xl">Kategoria / dystans</label><input name="extra" value="${esc(v.extra)}" placeholder="np. Elita 40 km">
-    <label>Notatka (widzą ją wszyscy)</label><textarea name="descr" rows="6" placeholder="np.&#10;10 min rozgrzewka&#10;4 min 100% FTP&#10;20 min rozjazd">${esc(v.descr)}</textarea>
+    <label>Notatka (widzą ją wszyscy)</label><textarea name="descr" rows="6" >${esc(v.descr)}</textarea>
     <label>Uczestnicy</label><div class="hint" style="margin:0 0 6px">Zaznaczeni zobaczą „Dotyczy”, pozostali „Nie dotyczy”. Trening: domyślnie wszyscy. Zgrupowanie i wyścig: domyślnie nikt.</div>
     <div class="row"><button type="button" class="btn g s" id="all">Zaznacz wszystkich</button><button type="button" class="btn g s" id="none">Odznacz wszystkich</button></div>
     <div class="list">${Object.values(profiles).filter(p => p.role === 'zawodnik').map(p => `<label class="chk"><input type="checkbox" data-fp="${p.id}" ${(e ? inc(e, p.id) : v.type === 'trening') ? 'checked' : ''}> ${esc(p.name)}</label>`).join('') || '<div class="m">Brak zawodników</div>'}</div>
