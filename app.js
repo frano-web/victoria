@@ -6,6 +6,10 @@ const app = document.getElementById('app');
 const TYPES = {trening:'Trening', zgrupowanie:'Zgrupowanie', wyscig:'Wyścig'};
 const PLUR = {trening:'Treningi', zgrupowanie:'Zgrupowania', wyscig:'Wyścigi'};
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const linkify = t => esc(t).replace(/\b(https?:\/\/|www\.)[^\s<]+/gi, m => {
+  const tail = (m.match(/[.,!?:)\]]+$/) || [''])[0], u = tail ? m.slice(0, -tail.length) : m;
+  return `<a href="${/^www\./i.test(u) ? 'https://' + u : u}" target="_blank" rel="noopener noreferrer">${u}</a>${tail}`;
+});
 const dt = iso => new Date(iso).toLocaleString('pl-PL', {day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
 const toInput = iso => { const d = new Date(iso); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
 const name = id => profiles[id]?.name || 'Ktoś';
@@ -128,7 +132,7 @@ const when = e => (multi(e) ? `${shortD(e.start_at)} – ${shortD(e.end_at)}` : 
 const tm = e => multi(e) ? `${shortD(e.start_at)} – ${shortD(e.end_at)}` + (timed(e) ? ` · ${hm(e.start_at)}` : '') : timed(e) ? hm(e.start_at) : 'Cały dzień';
 const badge = e => me.role !== 'zawodnik' ? '' : inc(e, me.id) ? '<span class="tag dot">Dotyczy</span>' : '<span class="tag no">Nie dotyczy</span>';
 const rs = e => rsvps.filter(r => r.event_id === e.id);
-const noteHtml = e => e.descr ? `<div class="note"><span>Notatka</span>${esc(e.descr)}</div>` : '';
+const noteHtml = e => e.descr ? `<div class="note"><span>Notatka</span>${linkify(e.descr)}</div>` : '';
 const dayHead = k => {
   const t = new Date(); t.setDate(t.getDate() + 1);
   const pre = k === dkey(new Date()) ? 'Dziś · ' : k === dkey(t) ? 'Jutro · ' : '';
@@ -136,11 +140,11 @@ const dayHead = k => {
 };
 function card(e) {
   const mine = rs(e).find(r => r.user_id === me.id)?.status, na = me.role === 'zawodnik' && !inc(e, me.id);
-  return `<button class="ev ${e.type}${na ? ' na' : ''}" data-id="${e.id}"><div class="evb">
+  return `<div class="ev ${e.type}${na ? ' na' : ''}" data-id="${e.id}" role="button" tabindex="0"><div class="evb">
     <div class="evh"><b>${esc(e.title)}</b><span class="tag">${TYPES[e.type]}</span>${badge(e)}</div>
     <div class="evt">${tm(e)}</div>
     ${e.place || e.extra ? `<div class="evp">${e.place ? '📍 ' + esc(e.place) : ''}${e.place && e.extra ? ' · ' : ''}${esc(e.extra)}</div>` : ''}
-    ${noteHtml(e)}${mine ? `<div class="ok">Ty: ${mine === 'yes' ? 'będę' : 'nie będzie mnie'}</div>` : ''}</div></button>`;
+    ${noteHtml(e)}${mine ? `<div class="ok">Ty: ${mine === 'yes' ? 'będę' : 'nie będzie mnie'}</div>` : ''}</div></div>`;
 }
 function eventsHtml() {
   const l = events.filter(e => filter === 'all' || e.type === filter), now = new Date(), tk = dkey(now);
@@ -156,7 +160,7 @@ function eventsHtml() {
 }
 function bindEvents(v) {
   v.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filter = b.dataset.f; show(); });
-  v.querySelectorAll('[data-id]').forEach(b => b.onclick = () => eventDetail(b.dataset.id));
+  v.querySelectorAll('[data-id]').forEach(b => b.onclick = ev => { if (!ev.target.closest('a')) eventDetail(b.dataset.id); });
 }
 function dlg(html) {
   const d = document.createElement('dialog'); d.innerHTML = '<button type="button" class="x" aria-label="Zamknij">✕</button>' + html; document.body.append(d); d.showModal();
@@ -205,7 +209,7 @@ function eventForm(e) {
     <input type="time" name="t0" value="${t0}">
     <label>Miejsce</label><input name="place" value="${esc(v.place)}">
     <label id="xl">Kategoria / dystans</label><input name="extra" value="${esc(v.extra)}" placeholder="np. Elita 40 km">
-    <label>Notatka (widzą ją wszyscy)</label><textarea name="descr" rows="6" >${esc(v.descr)}</textarea>
+    <label>Notatka (widzą ją wszyscy)</label><textarea name="descr" rows="6" placeholder="np.&#10;10 min rozgrzewka&#10;4 min 100% FTP&#10;20 min rozjazd">${esc(v.descr)}</textarea>
     <label>Uczestnicy</label><div class="hint" style="margin:0 0 6px">Zaznaczeni zobaczą „Dotyczy”, pozostali „Nie dotyczy”. Trening: domyślnie wszyscy. Zgrupowanie i wyścig: domyślnie nikt.</div>
     <div class="row"><button type="button" class="btn g s" id="all">Zaznacz wszystkich</button><button type="button" class="btn g s" id="none">Odznacz wszystkich</button></div>
     <div class="list">${Object.values(profiles).filter(p => p.role === 'zawodnik').map(p => `<label class="chk"><input type="checkbox" data-fp="${p.id}" ${(e ? inc(e, p.id) : v.type === 'trening') ? 'checked' : ''}> ${esc(p.name)}</label>`).join('') || '<div class="m">Brak zawodników</div>'}</div>
@@ -255,7 +259,7 @@ function chatView(v) {
 function paintMsgs(force) {
   const el = document.getElementById('msgs'); if (!el) return;
   const bottom = force || el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-  el.innerHTML = msgs.map(m => `<div class="b ${m.user_id === me.id ? 'me' : ''}"><small>${esc(name(m.user_id))} · ${dt(m.created_at)}</small><p>${esc(m.body)}</p></div>`).join('') || '<div class="empty">Napisz pierwszą wiadomość.</div>';
+  el.innerHTML = msgs.map(m => `<div class="b ${m.user_id === me.id ? 'me' : ''}"><small>${esc(name(m.user_id))} · ${dt(m.created_at)}</small><p>${linkify(m.body)}</p></div>`).join('') || '<div class="empty">Napisz pierwszą wiadomość.</div>';
   if (bottom) el.scrollTop = el.scrollHeight;
 }
 

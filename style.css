@@ -54,3 +54,4 @@ nav button{flex:1 1 0;min-width:0;max-width:none;font-size:12px;padding:10px 0;w
 .note{margin-top:10px;background:#0f1428;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:17px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
 .note span{display:block;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin-bottom:4px}
 dialog .note{font-size:19px}.big{font-size:20px;font-weight:700;margin-top:12px}.big2{font-size:18px;margin-top:6px}
+.note a,.b a{color:#8fb0ff;text-decoration:underline;word-break:break-all}.b.me a{color:#fff}
