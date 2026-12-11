@@ -15,7 +15,7 @@ const toInput = iso => { const d = new Date(iso); d.setMinutes(d.getMinutes() - 
 const name = id => profiles[id]?.name || 'Ktoś';
 const isCoach = () => me?.role === 'trener';
 
-let me, profiles = {}, events = [], rsvps = [], msgs = [], players = [], kits = [], tab = 'events', filter = 'all', channel;
+let me, profiles = {}, events = [], rsvps = [], msgs = [], players = [], kits = [], links = [], tasks = [], assignees = [], taskFiles = [], taskMsgs = [], openThread = null, tab = 'events', filter = 'all', channel;
 
 /* ---------- logowanie ---------- */
 function authView(mode = 'in') {
@@ -48,10 +48,15 @@ const loadRsvps = async () => { rsvps = (await sb.from('rsvps').select('*')).dat
 const loadPlayers = async () => { players = (await sb.from('event_players').select('*')).data || []; };
 const loadKits = async () => { kits = (await sb.from('kits').select('*').order('created_at')).data || []; };
 const inc = (e, u) => { const s = players.find(p => p.event_id === e.id && p.user_id === u)?.state; return e.type === 'trening' ? s !== 'out' : s === 'in'; };
+const loadTasks = async () => {
+  const [t, a, f, m] = await Promise.all([sb.from('tasks').select('*').order('created_at', {ascending: false}), sb.from('task_assignees').select('*'), sb.from('task_files').select('*'), sb.from('task_messages').select('*').order('created_at')]);
+  tasks = t.data || []; assignees = a.data || []; taskFiles = f.data || []; taskMsgs = m.data || [];
+};
+const loadLinks = async () => { links = (await sb.from('links').select('*').order('created_at')).data || []; };
 const loadMsgs = async () => { msgs = ((await sb.from('messages').select('*').order('created_at', {ascending:false}).limit(200)).data || []).reverse(); };
 
 async function boot(user) {
-  await Promise.all([loadProfiles(), loadEvents(), loadRsvps(), loadMsgs(), loadPlayers(), loadKits()]);
+  await Promise.all([loadProfiles(), loadEvents(), loadRsvps(), loadMsgs(), loadPlayers(), loadKits(), loadTasks(), loadLinks()]);
   me = profiles[user.id];
   me.chosen || me.role === 'trener' ? shell() : roleView();
   channel?.unsubscribe();
@@ -76,6 +81,24 @@ async function boot(user) {
       refresh();
     })
     .on('postgres_changes', {event:'*', schema:'public', table:'kits'}, async () => { await loadKits(); refresh(); })
+    .on('postgres_changes', {event:'*', schema:'public', table:'tasks'}, async () => { await loadTasks(); refresh(); })
+    .on('postgres_changes', {event:'*', schema:'public', table:'links'}, async () => { await loadLinks(); refresh(); })
+    .on('postgres_changes', {event:'*', schema:'public', table:'task_files'}, async () => { await loadTasks(); refresh(); })
+    .on('postgres_changes', {event:'*', schema:'public', table:'task_assignees'}, async p => {
+      await loadTasks();
+      if (p.eventType === 'INSERT' && p.new.user_id === me.id) { const t = tasks.find(x => x.id === p.new.task_id); if (t) notify('Nowe zadanie: ' + t.title, t.due ? 'Termin: ' + t.due : ''); }
+      refresh();
+    })
+    .on('postgres_changes', {event:'*', schema:'public', table:'task_messages'}, async p => {
+      await loadTasks();
+      const m = p.new;
+      if (p.eventType === 'INSERT' && m.user_id !== me.id) {
+        const t = tasks.find(x => x.id === m.task_id)?.title || 'zadanie';
+        if (isCoach() && profiles[m.user_id]?.role !== 'trener') notify('Pytanie: ' + t, name(m.user_id) + ': ' + m.body);
+        else if (m.player_id === me.id) notify('Odpowiedź trenera: ' + t, m.body);
+      }
+      refresh();
+    })
     .subscribe();
 }
 
@@ -97,17 +120,23 @@ function notify(title, body) {
 /* ---------- układ ---------- */
 function shell() {
   app.innerHTML = `<main id="view"></main>
-    <nav>${[['events','Wydarzenia'],['cal','Kalendarz'],['kits','Stroje'],['chat','Czat'],['me','Profil']].map(([k,n]) => `<button data-tab="${k}">${n}</button>`).join('')}</nav>
+    <nav>${[['events','Wydarzenia'],['cal','Kalendarz'],['tasks','Posty'],['kits','Stroje'],['chat','Czat'],['links','Linki'],['me','Profil']].map(([k,n]) => `<button data-tab="${k}">${n}${k === 'tasks' ? '<i class="bang" id="bang" hidden>!</i>' : ''}</button>`).join('')}</nav>
     ${isCoach() ? '<button class="fab" id="add" aria-label="Dodaj wydarzenie">+</button>' : ''}`;
   app.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; show(true); });
-  const add = document.getElementById('add'); if (add) add.onclick = () => eventForm();
+  const add = document.getElementById('add'); if (add) add.onclick = () => tab === 'tasks' ? taskForm() : tab === 'links' ? linkForm() : eventForm();
   show();
 }
+const unseenCount = () => taskMsgs.filter(m => !m.seen && profiles[m.user_id]?.role !== 'trener').length;
+function updateBadge() { const b = document.getElementById('bang'); if (b) b.hidden = !(isCoach() && unseenCount() > 0); }
 function show(scroll) {
+  updateBadge();
   app.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
-  const add = document.getElementById('add'); if (add) add.style.display = tab === 'events' || tab === 'cal' ? '' : 'none';
+  app.querySelector('nav .on')?.scrollIntoView({inline: 'center', block: 'nearest'});
+  const add = document.getElementById('add'); if (add) add.style.display = tab === 'events' || tab === 'cal' || tab === 'tasks' || tab === 'links' ? '' : 'none';
   const v = document.getElementById('view');
   if (tab === 'events') { v.innerHTML = eventsHtml(); bindEvents(v); }
+  else if (tab === 'tasks') tasksView(v);
+  else if (tab === 'links') linksView(v);
   else if (tab === 'cal') calView(v, scroll);
   else if (tab === 'kits') kitsView(v);
   else if (tab === 'chat') chatView(v);
@@ -115,8 +144,9 @@ function show(scroll) {
 }
 function refresh() {
   if (!document.getElementById('view')) return;
+  updateBadge(); openThread?.paint();
   if (tab === 'events') show();
-  else if (tab === 'kits' || tab === 'cal') show();
+  else if (tab === 'kits' || tab === 'cal' || tab === 'tasks' || tab === 'links') show();
   else if (tab === 'chat') paintMsgs();
 }
 
@@ -307,6 +337,153 @@ function calView(v, scroll) {
   v.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filter = b.dataset.f; show(); });
   v.querySelectorAll('[data-id]').forEach(b => b.onclick = () => eventDetail(b.dataset.id));
   if (scroll) v.querySelector('.wk.cur')?.scrollIntoView({block: 'center'});
+}
+
+/* ---------- posty / story ---------- */
+const KINDS = {post: 'Post', story: 'Instastory'};
+const dueTxt = t => new Date(t.due + 'T12:00:00').toLocaleDateString('pl-PL', {weekday: 'short', day: 'numeric', month: 'short'});
+const overdue = (t, a) => t.due && !a.done && t.due < dkey(new Date());
+const unseenIn = (tid, pid) => taskMsgs.filter(m => m.task_id === tid && m.player_id === pid && !m.seen && profiles[m.user_id]?.role !== 'trener').length;
+const taskOf = a => [tasks.find(t => t.id === a.task_id), a];
+function taskRow(t, a) {
+  const q = isCoach() ? unseenIn(t.id, a.user_id) : 0, late = overdue(t, a);
+  return `<div class="kr c" data-t="${t.id}"><span class="k ${a.done ? 'on' : ''}">${a.done ? '✓' : '○'}</span><span class="tr"><b>${esc(t.title)}</b><span class="tag" style="--c:#8b95b8">${KINDS[t.kind]}</span>${q ? '<span class="bang in">!</span>' : ''}
+    ${t.due ? `<div class="${late ? 'late' : 'm'}">Termin: ${dueTxt(t)}${late ? ' · po terminie' : ''}</div>` : ''}${t.descr ? `<div class="m clip">${esc(t.descr)}</div>` : ''}</span></div>`;
+}
+function tasksView(v) {
+  let h = '<h1>Posty i story</h1>';
+  if (isCoach() || me.role === 'rodzic') {
+    const ppl = Object.values(profiles).filter(p => p.role === 'zawodnik').sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+    h += ppl.map(p => {
+      const rows = assignees.filter(a => a.user_id === p.id).map(taskOf).filter(x => x[0]);
+      return rows.length ? `<div class="kit"><b>${esc(p.name)}</b>${rows.map(x => taskRow(...x)).join('')}</div>` : '';
+    }).join('');
+    const free = tasks.filter(t => !assignees.some(a => a.task_id === t.id));
+    if (free.length) h += `<div class="kit"><b>Bez przypisanych zawodników</b>${free.map(t => `<div class="kr c" data-t="${t.id}"><span class="k">○</span><span class="tr"><b>${esc(t.title)}</b></span></div>`).join('')}</div>`;
+    if (!tasks.length) h += `<div class="empty">Brak zadań.${isCoach() ? ' Dodaj pierwsze przyciskiem +.' : ''}</div>`;
+  } else {
+    const mine = assignees.filter(a => a.user_id === me.id).map(taskOf).filter(x => x[0]);
+    const todo = mine.filter(x => !x[1].done).sort((x, y) => (x[0].due || '9').localeCompare(y[0].due || '9')), done = mine.filter(x => x[1].done);
+    h += `<h2>Do zrobienia (${todo.length})</h2>` + (todo.map(x => `<div class="kit">${taskRow(...x)}</div>`).join('') || '<div class="empty">Brak zadań do zrobienia.</div>');
+    if (done.length) h += '<h2>Wykonane</h2>' + done.map(x => `<div class="kit">${taskRow(...x)}</div>`).join('');
+  }
+  v.innerHTML = h;
+  v.querySelectorAll('[data-t]').forEach(b => b.onclick = () => taskDetail(b.dataset.t));
+}
+async function taskDetail(id) {
+  const t = tasks.find(x => x.id === id); if (!t) return;
+  const as = assignees.filter(a => a.task_id === id), mine = as.find(a => a.user_id === me.id), files = taskFiles.filter(f => f.task_id === id);
+  const urls = await Promise.all(files.map(f => sb.storage.from('materials').createSignedUrl(f.path, 3600, {download: f.name}).then(r => r.data?.signedUrl)));
+  const wide = isCoach() || me.role === 'rodzic';
+  const d = dlg(`<h1 style="padding:0">${esc(t.title)}</h1><span class="tag" style="margin:0;--c:#8b95b8">${KINDS[t.kind]}</span>
+    ${t.due ? `<p class="big">Termin: ${cap(wd(t.due + 'T12:00:00'))}</p>` : ''}
+    ${t.descr ? `<div class="note"><span>Opis zadania</span>${linkify(t.descr)}</div>` : ''}
+    ${files.length ? `<h2>Materiały do pobrania</h2><div class="mats">${files.map((f, i) => urls[i] ? `<a href="${urls[i]}" download="${esc(f.name)}"><img src="${urls[i]}" alt=""><span>${esc(f.name)}</span></a>` : '').join('')}</div>` : ''}
+    ${mine ? `<div class="acts"><button class="btn ${mine.done ? 'g' : ''}" id="dn">${mine.done ? '✓ Wykonane (cofnij)' : 'Oznacz jako wykonane'}</button></div>
+      <div class="acts"><button class="btn g" data-th="${me.id}">Zapytaj trenera</button></div>` : ''}
+    ${wide ? `<h2>Zawodnicy</h2>${as.map(a => `<div class="pl"><div>${esc(name(a.user_id))}<br><small>${a.done ? '✓ wykonane' : 'do zrobienia'}</small></div><button class="btn g s" data-th="${a.user_id}">Rozmowa${unseenIn(id, a.user_id) ? ' <span class="bang in">!</span>' : ''}</button></div>`).join('') || '<div class="m">Nikt nie jest przypisany</div>'}` : ''}
+    ${isCoach() ? '<div class="acts"><button class="btn g" id="te">Edytuj</button><button class="btn d" id="tr">Usuń</button></div>' : ''}`);
+  d.querySelectorAll('[data-th]').forEach(b => b.onclick = () => thread(id, b.dataset.th));
+  const dn = d.querySelector('#dn');
+  if (dn) dn.onclick = async () => {
+    const r = await sb.from('task_assignees').update({done: !mine.done, done_at: mine.done ? null : new Date().toISOString()}).match({task_id: id, user_id: me.id});
+    if (r.error) return alert(r.error.message);
+    await loadTasks(); d.close(); show(); taskDetail(id);
+  };
+  if (isCoach()) {
+    d.querySelector('#te').onclick = () => { d.close(); taskForm(t); };
+    d.querySelector('#tr').onclick = async () => {
+      if (!confirm('Usunąć to zadanie?')) return;
+      if (files.length) await sb.storage.from('materials').remove(files.map(f => f.path));
+      const r = await sb.from('tasks').delete().eq('id', id); if (r.error) return alert(r.error.message);
+      d.close(); await loadTasks(); show();
+    };
+  }
+}
+function thread(tid, pid) {
+  const can = me.role !== 'rodzic';
+  const d = dlg(`<h1 style="padding:0">Pytania do zadania</h1><p class="m">${esc(tasks.find(x => x.id === tid)?.title)} · ${esc(name(pid))}</p><div id="tmsgs" class="tm"></div>
+    ${can ? '<form class="send" id="tf"><input name="body" placeholder="Napisz wiadomość…" autocomplete="off" maxlength="2000" required><button class="btn">Wyślij</button></form>' : '<p class="m">Tylko podgląd.</p>'}`);
+  const box = d.querySelector('#tmsgs');
+  const paint = () => {
+    const l = taskMsgs.filter(m => m.task_id === tid && m.player_id === pid);
+    box.innerHTML = l.map(m => `<div class="b ${m.user_id === me.id ? 'me' : ''}"><small>${esc(name(m.user_id))} · ${dt(m.created_at)}</small><p>${linkify(m.body)}</p></div>`).join('') || '<div class="empty">Brak wiadomości.</div>';
+    box.scrollTop = box.scrollHeight;
+    if (isCoach() && l.some(m => !m.seen && profiles[m.user_id]?.role !== 'trener')) sb.from('task_messages').update({seen: true}).match({task_id: tid, player_id: pid, seen: false});
+  };
+  openThread = {paint}; d.addEventListener('close', () => { openThread = null; });
+  paint();
+  const f = d.querySelector('#tf');
+  if (f) f.onsubmit = async e => {
+    e.preventDefault(); const body = f.body.value.trim(); if (!body) return; f.body.value = '';
+    const r = await sb.from('task_messages').insert({task_id: tid, player_id: pid, body, seen: isCoach()});
+    if (r.error) { f.body.value = body; return alert(r.error.message); }
+    await loadTasks(); paint();
+  };
+}
+function taskForm(t) {
+  const v = t || {kind: 'post', title: '', descr: '', due: ''}, as = t ? assignees.filter(a => a.task_id === t.id).map(a => a.user_id) : [], files = t ? taskFiles.filter(f => f.task_id === t.id) : [];
+  const d = dlg(`<h1 style="padding:0">${t ? 'Edytuj zadanie' : 'Nowe zadanie'}</h1><form id="tf">
+    <label>Rodzaj</label><select name="kind">${Object.entries(KINDS).map(([k, n]) => `<option value="${k}" ${v.kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+    <label>Zadanie</label><input name="title" required value="${esc(v.title)}" placeholder="np. Post Penco">
+    <label>Termin wykonania (opcjonalnie)</label><input type="date" name="due" value="${v.due || ''}">
+    <label>Opis / notatka</label><textarea name="descr" rows="6">${esc(v.descr)}</textarea>
+    <label>Materiały do pobrania (zdjęcia)</label><input type="file" name="files" accept="image/*" multiple>
+    ${files.map(f => `<label class="chk"><input type="checkbox" data-rf="${f.id}"> Usuń: ${esc(f.name)}</label>`).join('')}
+    <label>Zawodnicy</label><div class="row"><button type="button" class="btn g s" id="all">Zaznacz wszystkich</button><button type="button" class="btn g s" id="none">Odznacz wszystkich</button></div>
+    <div class="list">${Object.values(profiles).filter(p => p.role === 'zawodnik').map(p => `<label class="chk"><input type="checkbox" data-ap="${p.id}" ${as.includes(p.id) ? 'checked' : ''}> ${esc(p.name)}</label>`).join('') || '<div class="m">Brak zawodników</div>'}</div>
+    <div class="acts"><button type="button" class="btn g" id="cx">Anuluj</button><button class="btn" id="sv">Zapisz</button></div></form>`);
+  const f = d.querySelector('#tf'), boxes = () => [...d.querySelectorAll('[data-ap]')];
+  d.querySelector('#all').onclick = () => boxes().forEach(b => b.checked = true);
+  d.querySelector('#none').onclick = () => boxes().forEach(b => b.checked = false);
+  d.querySelector('#cx').onclick = () => d.close();
+  f.onsubmit = async ev => {
+    ev.preventDefault();
+    const sv = d.querySelector('#sv'); sv.disabled = true; sv.textContent = 'Zapisywanie…';
+    const fail = m => { alert(m); sv.disabled = false; sv.textContent = 'Zapisz'; };
+    const fd = new FormData(f), o = {kind: fd.get('kind'), title: fd.get('title').trim(), descr: fd.get('descr').trim(), due: fd.get('due') || null};
+    const r = t ? await sb.from('tasks').update(o).eq('id', t.id) : await sb.from('tasks').insert(o).select().single();
+    if (r.error) return fail(r.error.message);
+    const id = t ? t.id : r.data.id, want = boxes().filter(b => b.checked).map(b => b.dataset.ap);
+    const rm = as.filter(u => !want.includes(u)), add = want.filter(u => !as.includes(u));
+    if (rm.length) { const x = await sb.from('task_assignees').delete().eq('task_id', id).in('user_id', rm); if (x.error) return fail(x.error.message); }
+    if (add.length) { const x = await sb.from('task_assignees').insert(add.map(u => ({task_id: id, user_id: u}))); if (x.error) return fail(x.error.message); }
+    const del = [...d.querySelectorAll('[data-rf]:checked')].map(c => files.find(x => x.id === c.dataset.rf));
+    if (del.length) { await sb.storage.from('materials').remove(del.map(x => x.path)); await sb.from('task_files').delete().in('id', del.map(x => x.id)); }
+    for (const file of fd.getAll('files')) {
+      if (!file.size) continue;
+      const path = `${id}/${crypto.randomUUID().slice(0, 8)}-${file.name.replace(/[^\w.\-]+/g, '_')}`;
+      const up = await sb.storage.from('materials').upload(path, file);
+      if (up.error) return fail('Nie udało się wysłać pliku: ' + up.error.message);
+      await sb.from('task_files').insert({task_id: id, path, name: file.name});
+    }
+    d.close(); await loadTasks(); show();
+  };
+}
+
+/* ---------- linki ---------- */
+const hostOf = u => { try { return new URL(u).hostname.replace(/^www\./, ''); } catch { return u; } };
+const fixUrl = u => { u = u.trim(); if (!/^https?:\/\//i.test(u)) u = 'https://' + u; try { return /^https?:$/.test(new URL(u).protocol) ? u : null; } catch { return null; } };
+function linksView(v) {
+  v.innerHTML = '<h1>Pomocnicze linki</h1>' + (links.map(l => `<div class="lkw"><a class="lk" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer"><b>${esc(l.title)}</b>${l.descr ? `<div class="m">${esc(l.descr)}</div>` : ''}<div class="host">${esc(hostOf(l.url))}</div></a>${isCoach() ? `<button class="btn g s" data-el="${l.id}">Edytuj</button>` : ''}</div>`).join('')
+    || `<div class="empty">Brak linków.${isCoach() ? ' Dodaj pierwszy przyciskiem +.' : ''}</div>`);
+  v.querySelectorAll('[data-el]').forEach(b => b.onclick = () => linkForm(links.find(x => x.id === b.dataset.el)));
+}
+function linkForm(l) {
+  const d = dlg(`<h1 style="padding:0">${l ? 'Edytuj link' : 'Nowy link'}</h1><form id="lf">
+    <label>Nazwa</label><input name="title" required value="${esc(l?.title)}" placeholder="np. Trasa treningowa">
+    <label>Adres (URL)</label><input name="url" required value="${esc(l?.url)}" placeholder="https://…">
+    <label>Opis (opcjonalnie)</label><input name="descr" value="${esc(l?.descr)}">
+    <div class="acts"><button type="button" class="btn g" id="cx">Anuluj</button>${l ? '<button type="button" class="btn d" id="rm">Usuń</button>' : ''}<button class="btn">Zapisz</button></div></form>`);
+  const done = async r => { if (r.error) return alert(r.error.message); d.close(); await loadLinks(); show(); };
+  d.querySelector('#cx').onclick = () => d.close();
+  if (l) d.querySelector('#rm').onclick = async () => { if (confirm('Usunąć ten link?')) done(await sb.from('links').delete().eq('id', l.id)); };
+  d.querySelector('#lf').onsubmit = async ev => {
+    ev.preventDefault(); const f = new FormData(ev.target), url = fixUrl(f.get('url'));
+    if (!url) return alert('Nieprawidłowy adres. Podaj link zaczynający się od http:// lub https://');
+    const o = {title: f.get('title').trim(), url, descr: f.get('descr').trim()};
+    done(l ? await sb.from('links').update(o).eq('id', l.id) : await sb.from('links').insert(o));
+  };
 }
 
 /* ---------- stroje ---------- */

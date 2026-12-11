@@ -55,3 +55,19 @@ nav button{flex:1 1 0;min-width:0;max-width:none;font-size:12px;padding:10px 0;w
 .note span{display:block;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin-bottom:4px}
 dialog .note{font-size:19px}.big{font-size:20px;font-weight:700;margin-top:12px}.big2{font-size:18px;margin-top:6px}
 .note a,.b a{color:#8fb0ff;text-decoration:underline;word-break:break-all}.b.me a{color:#fff}
+nav button{font-size:11px;position:relative}
+.bang{position:absolute;top:1px;right:4px;background:#ff3b5c;color:#fff;border-radius:50%;width:16px;height:16px;font:700 11px/16px system-ui;font-style:normal;text-align:center}
+.bang.in{position:static;display:inline-block;margin-left:6px;vertical-align:middle}
+.tr{flex:1;min-width:0}.late{color:var(--no);font-size:14px}
+.clip{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
+.mats{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px}
+.mats a{display:block;color:var(--mut);font-size:12px;text-decoration:none;word-break:break-all}
+.mats img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;border:1px solid var(--line);display:block;margin-bottom:3px}
+.tm{max-height:46vh;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:6px 0}
+nav{overflow-x:auto;justify-content:flex-start;scrollbar-width:none}nav::-webkit-scrollbar{display:none}
+nav button{flex:0 0 auto;min-width:78px;font-size:13px;padding:10px 8px;overflow:visible}
+nav button:first-child{margin-left:auto}nav button:last-child{margin-right:auto}
+.lkw{display:flex;gap:8px;align-items:stretch;margin-bottom:8px}
+.lk{flex:1;min-width:0;display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;color:var(--tx);text-decoration:none}
+.lk b{font-size:18px}.lk .host{color:#8fb0ff;font-size:13px;margin-top:4px;word-break:break-all}
+.lkw .btn.s{align-self:center}
