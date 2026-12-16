@@ -134,7 +134,7 @@ function show(scroll) {
   app.querySelector('nav .on')?.scrollIntoView({inline: 'center', block: 'nearest'});
   const add = document.getElementById('add'); if (add) add.style.display = tab === 'events' || tab === 'cal' || tab === 'tasks' || tab === 'links' ? '' : 'none';
   const v = document.getElementById('view');
-  if (tab === 'events') { v.innerHTML = eventsHtml(); bindEvents(v); }
+  if (tab === 'events') { v.innerHTML = eventsHtml(); bindEvents(v); fitNotes(v); }
   else if (tab === 'tasks') tasksView(v);
   else if (tab === 'links') linksView(v);
   else if (tab === 'cal') calView(v, scroll);
@@ -162,7 +162,18 @@ const when = e => (multi(e) ? `${shortD(e.start_at)} – ${shortD(e.end_at)}` : 
 const tm = e => multi(e) ? `${shortD(e.start_at)} – ${shortD(e.end_at)}` + (timed(e) ? ` · ${hm(e.start_at)}` : '') : timed(e) ? hm(e.start_at) : 'Cały dzień';
 const badge = e => me.role !== 'zawodnik' ? '' : inc(e, me.id) ? '<span class="tag dot">Dotyczy</span>' : '<span class="tag no">Nie dotyczy</span>';
 const rs = e => rsvps.filter(r => r.event_id === e.id);
-const noteHtml = e => e.descr ? `<div class="note"><span>Notatka</span>${linkify(e.descr)}</div>` : '';
+const openNotes = new Set();
+const noteHtml = (e, clamp) => e.descr ? `<div class="note"><span>Notatka</span><div class="nt${clamp && !openNotes.has(e.id) ? ' cl' : ''}"${clamp ? ` data-n="${e.id}"` : ''}>${linkify(e.descr)}</div></div>` : '';
+function fitNotes(root) {
+  root.querySelectorAll('.nt[data-n]').forEach(n => {
+    const id = n.dataset.n, ex = openNotes.has(id);
+    if (!ex && n.scrollHeight <= n.clientHeight + 1) return;
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'more'; b.textContent = ex ? 'Zwiń' : 'Rozwiń';
+    b.onclick = ev => { ev.stopPropagation(); const collapsed = n.classList.toggle('cl'); collapsed ? openNotes.delete(id) : openNotes.add(id); b.textContent = collapsed ? 'Rozwiń' : 'Zwiń'; };
+    n.after(b);
+  });
+}
 const dayHead = k => {
   const t = new Date(); t.setDate(t.getDate() + 1);
   const pre = k === dkey(new Date()) ? 'Dziś · ' : k === dkey(t) ? 'Jutro · ' : '';
@@ -174,7 +185,7 @@ function card(e) {
     <div class="evh"><b>${esc(e.title)}</b><span class="tag">${TYPES[e.type]}</span>${badge(e)}</div>
     <div class="evt">${tm(e)}</div>
     ${e.place || e.extra ? `<div class="evp">${e.place ? '📍 ' + esc(e.place) : ''}${e.place && e.extra ? ' · ' : ''}${esc(e.extra)}</div>` : ''}
-    ${noteHtml(e)}${mine ? `<div class="ok">Ty: ${mine === 'yes' ? 'będę' : 'nie będzie mnie'}</div>` : ''}</div></div>`;
+    ${noteHtml(e, true)}${mine ? `<div class="ok">Ty: ${mine === 'yes' ? 'będę' : 'nie będzie mnie'}</div>` : ''}</div></div>`;
 }
 function eventsHtml() {
   const l = events.filter(e => filter === 'all' || e.type === filter), now = new Date(), tk = dkey(now);
@@ -190,7 +201,7 @@ function eventsHtml() {
 }
 function bindEvents(v) {
   v.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { filter = b.dataset.f; show(); });
-  v.querySelectorAll('[data-id]').forEach(b => b.onclick = ev => { if (!ev.target.closest('a')) eventDetail(b.dataset.id); });
+  v.querySelectorAll('[data-id]').forEach(b => b.onclick = ev => { if (!ev.target.closest('a, .more')) eventDetail(b.dataset.id); });
 }
 function dlg(html) {
   const d = document.createElement('dialog'); d.innerHTML = '<button type="button" class="x" aria-label="Zamknij">✕</button>' + html; document.body.append(d); d.showModal();
@@ -298,10 +309,15 @@ function profileView(v) {
   const perm = 'Notification' in window ? Notification.permission : 'denied';
   v.innerHTML = `<h1>Profil</h1><div class="pl"><div><b>${esc(me.name)}</b><div class="m">${me.role}</div></div><button class="btn g" id="lo">Wyloguj</button></div>
     ${perm !== 'granted' && perm !== 'denied' ? '<button class="btn" id="np" style="width:100%">Włącz powiadomienia</button>' : `<p class="m">Powiadomienia: ${perm === 'granted' ? 'włączone' : 'zablokowane w ustawieniach przeglądarki'}</p>`}
-    ${isCoach() ? `<h2>Osoby w drużynie</h2>${Object.values(profiles).map(p => `<div class="pl"><span>${esc(p.name)}</span>
-      <select data-u="${p.id}" ${p.id === me.id ? 'disabled' : ''}><option value="zawodnik" ${p.role === 'zawodnik' ? 'selected' : ''}>zawodnik</option><option value="rodzic" ${p.role === 'rodzic' ? 'selected' : ''}>rodzic</option><option value="trener" ${p.role === 'trener' ? 'selected' : ''}>trener</option></select></div>`).join('')}` : ''}`;
+    ${isCoach() ? `<h2>Osoby w drużynie</h2>${Object.values(profiles).map(p => `<div class="pl"><span>${esc(p.name)}</span><div style="display:flex;gap:6px;align-items:center"><select data-u="${p.id}" ${p.id === me.id ? 'disabled' : ''}><option value="zawodnik" ${p.role === 'zawodnik' ? 'selected' : ''}>zawodnik</option><option value="rodzic" ${p.role === 'rodzic' ? 'selected' : ''}>rodzic</option><option value="trener" ${p.role === 'trener' ? 'selected' : ''}>trener</option></select>${p.id !== me.id && p.role !== 'trener' ? `<button class="btn d s" data-del="${p.id}">Usuń</button>` : ''}</div></div>`).join('')}` : ''}`;
   document.getElementById('lo').onclick = () => sb.auth.signOut();
   const np = document.getElementById('np'); if (np) np.onclick = async () => { await Notification.requestPermission(); show(); };
+  v.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    const p = profiles[b.dataset.del];
+    if (!confirm(`Usunąć konto: ${p.name}? Zniknie też jego zapisy, wiadomości i stroje. Nie można tego cofnąć.`)) return;
+    const r = await sb.rpc('delete_user', {uid: p.id}); if (r.error) return alert(r.error.message);
+    await Promise.all([loadProfiles(), loadRsvps(), loadPlayers(), loadKits(), loadTasks(), loadMsgs()]); show();
+  });
   v.querySelectorAll('[data-u]').forEach(s => s.onchange = async () => {
     const r = await sb.rpc('set_role', {uid:s.dataset.u, r:s.value}); if (r.error) alert(r.error.message);
     await loadProfiles(); show();
@@ -344,10 +360,11 @@ const KINDS = {post: 'Post', story: 'Instastory'};
 const dueTxt = t => new Date(t.due + 'T12:00:00').toLocaleDateString('pl-PL', {weekday: 'short', day: 'numeric', month: 'short'});
 const overdue = (t, a) => t.due && !a.done && t.due < dkey(new Date());
 const unseenIn = (tid, pid) => taskMsgs.filter(m => m.task_id === tid && m.player_id === pid && !m.seen && profiles[m.user_id]?.role !== 'trener').length;
+const byDue = (x, y) => (x[0].due || '9').localeCompare(y[0].due || '9') || (x[0].created_at || '').localeCompare(y[0].created_at || '');
 const taskOf = a => [tasks.find(t => t.id === a.task_id), a];
 function taskRow(t, a) {
   const q = isCoach() ? unseenIn(t.id, a.user_id) : 0, late = overdue(t, a);
-  return `<div class="kr c" data-t="${t.id}"><span class="k ${a.done ? 'on' : ''}">${a.done ? '✓' : '○'}</span><span class="tr"><b>${esc(t.title)}</b><span class="tag" style="--c:#8b95b8">${KINDS[t.kind]}</span>${q ? '<span class="bang in">!</span>' : ''}
+  return `<div class="kr c" data-t="${t.id}">${isCoach() ? `<button type="button" class="k kb ${a.done ? 'on' : ''}" data-dn="${t.id}|${a.user_id}" aria-label="Zmień status">${a.done ? '✓' : '○'}</button>` : `<span class="k ${a.done ? 'on' : ''}">${a.done ? '✓' : '○'}</span>`}<span class="tr"><b>${esc(t.title)}</b><span class="tag" style="--c:#8b95b8">${KINDS[t.kind]}</span>${q ? '<span class="bang in">!</span>' : ''}
     ${t.due ? `<div class="${late ? 'late' : 'm'}">Termin: ${dueTxt(t)}${late ? ' · po terminie' : ''}</div>` : ''}${t.descr ? `<div class="m clip">${esc(t.descr)}</div>` : ''}</span></div>`;
 }
 function tasksView(v) {
@@ -355,7 +372,7 @@ function tasksView(v) {
   if (isCoach() || me.role === 'rodzic') {
     const ppl = Object.values(profiles).filter(p => p.role === 'zawodnik').sort((a, b) => a.name.localeCompare(b.name, 'pl'));
     h += ppl.map(p => {
-      const rows = assignees.filter(a => a.user_id === p.id).map(taskOf).filter(x => x[0]);
+      const rows = assignees.filter(a => a.user_id === p.id).map(taskOf).filter(x => x[0]).sort(byDue);
       return rows.length ? `<div class="kit"><b>${esc(p.name)}</b>${rows.map(x => taskRow(...x)).join('')}</div>` : '';
     }).join('');
     const free = tasks.filter(t => !assignees.some(a => a.task_id === t.id));
@@ -363,12 +380,19 @@ function tasksView(v) {
     if (!tasks.length) h += `<div class="empty">Brak zadań.${isCoach() ? ' Dodaj pierwsze przyciskiem +.' : ''}</div>`;
   } else {
     const mine = assignees.filter(a => a.user_id === me.id).map(taskOf).filter(x => x[0]);
-    const todo = mine.filter(x => !x[1].done).sort((x, y) => (x[0].due || '9').localeCompare(y[0].due || '9')), done = mine.filter(x => x[1].done);
+    const todo = mine.filter(x => !x[1].done).sort(byDue), done = mine.filter(x => x[1].done).sort(byDue);
     h += `<h2>Do zrobienia (${todo.length})</h2>` + (todo.map(x => `<div class="kit">${taskRow(...x)}</div>`).join('') || '<div class="empty">Brak zadań do zrobienia.</div>');
     if (done.length) h += '<h2>Wykonane</h2>' + done.map(x => `<div class="kit">${taskRow(...x)}</div>`).join('');
   }
   v.innerHTML = h;
+  v.querySelectorAll('[data-dn]').forEach(b => b.onclick = ev => { ev.stopPropagation(); const [tid, uid] = b.dataset.dn.split('|'); toggleDone(tid, uid); });
   v.querySelectorAll('[data-t]').forEach(b => b.onclick = () => taskDetail(b.dataset.t));
+}
+async function toggleDone(tid, uid) {
+  const a = assignees.find(x => x.task_id === tid && x.user_id === uid); if (!a) return;
+  const r = await sb.from('task_assignees').update({done: !a.done, done_at: a.done ? null : new Date().toISOString()}).match({task_id: tid, user_id: uid});
+  if (r.error) return alert(r.error.message);
+  await loadTasks(); show();
 }
 async function taskDetail(id) {
   const t = tasks.find(x => x.id === id); if (!t) return;
@@ -379,17 +403,11 @@ async function taskDetail(id) {
     ${t.due ? `<p class="big">Termin: ${cap(wd(t.due + 'T12:00:00'))}</p>` : ''}
     ${t.descr ? `<div class="note"><span>Opis zadania</span>${linkify(t.descr)}</div>` : ''}
     ${files.length ? `<h2>Materiały do pobrania</h2><div class="mats">${files.map((f, i) => urls[i] ? `<a href="${urls[i]}" download="${esc(f.name)}"><img src="${urls[i]}" alt=""><span>${esc(f.name)}</span></a>` : '').join('')}</div>` : ''}
-    ${mine ? `<div class="acts"><button class="btn ${mine.done ? 'g' : ''}" id="dn">${mine.done ? '✓ Wykonane (cofnij)' : 'Oznacz jako wykonane'}</button></div>
-      <div class="acts"><button class="btn g" data-th="${me.id}">Zapytaj trenera</button></div>` : ''}
-    ${wide ? `<h2>Zawodnicy</h2>${as.map(a => `<div class="pl"><div>${esc(name(a.user_id))}<br><small>${a.done ? '✓ wykonane' : 'do zrobienia'}</small></div><button class="btn g s" data-th="${a.user_id}">Rozmowa${unseenIn(id, a.user_id) ? ' <span class="bang in">!</span>' : ''}</button></div>`).join('') || '<div class="m">Nikt nie jest przypisany</div>'}` : ''}
+    ${mine ? `<p class="big2">${mine.done ? '✓ Zadanie wykonane' : 'Do wykonania'}</p><div class="acts"><button class="btn g" data-th="${me.id}">Zapytaj trenera</button></div>` : ''}
+    ${wide ? `<h2>Zawodnicy</h2>${as.map(a => `<div class="pl"><div>${esc(name(a.user_id))}<br><small>${a.done ? '✓ wykonane' : 'do zrobienia'}</small></div><div style="display:flex;gap:6px">${isCoach() ? `<button class="btn g s" data-tg="${a.user_id}">${a.done ? 'Cofnij' : 'Odhacz'}</button>` : ''}<button class="btn g s" data-th="${a.user_id}">Rozmowa${unseenIn(id, a.user_id) ? ' <span class="bang in">!</span>' : ''}</button></div></div>`).join('') || '<div class="m">Nikt nie jest przypisany</div>'}` : ''}
     ${isCoach() ? '<div class="acts"><button class="btn g" id="te">Edytuj</button><button class="btn d" id="tr">Usuń</button></div>' : ''}`);
   d.querySelectorAll('[data-th]').forEach(b => b.onclick = () => thread(id, b.dataset.th));
-  const dn = d.querySelector('#dn');
-  if (dn) dn.onclick = async () => {
-    const r = await sb.from('task_assignees').update({done: !mine.done, done_at: mine.done ? null : new Date().toISOString()}).match({task_id: id, user_id: me.id});
-    if (r.error) return alert(r.error.message);
-    await loadTasks(); d.close(); show(); taskDetail(id);
-  };
+  d.querySelectorAll('[data-tg]').forEach(b => b.onclick = async () => { await toggleDone(id, b.dataset.tg); d.close(); taskDetail(id); });
   if (isCoach()) {
     d.querySelector('#te').onclick = () => { d.close(); taskForm(t); };
     d.querySelector('#tr').onclick = async () => {

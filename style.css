@@ -71,3 +71,7 @@ nav button:first-child{margin-left:auto}nav button:last-child{margin-right:auto}
 .lk{flex:1;min-width:0;display:block;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;color:var(--tx);text-decoration:none}
 .lk b{font-size:18px}.lk .host{color:#8fb0ff;font-size:13px;margin-top:4px;word-break:break-all}
 .lkw .btn.s{align-self:center}
+.nt{white-space:pre-wrap;word-break:break-word}
+.nt.cl{display:-webkit-box;-webkit-line-clamp:6;-webkit-box-orient:vertical;overflow:hidden}
+.more{background:none;border:0;color:#8fb0ff;font:inherit;font-size:15px;padding:8px 0 0;cursor:pointer}
+.kb{background:none;border:0;font:inherit;font-size:22px;line-height:1;padding:0 6px 0 0;cursor:pointer}
